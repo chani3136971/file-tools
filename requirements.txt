@@ -1,0 +1,6 @@
+mcp[cli]<2
+Pillow
+PyYAML
+python-docx
+pypdf
+markdown
