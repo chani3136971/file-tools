@@ -4,18 +4,25 @@
 להמיר בין פורמטים (תמונות, טבלאות, טקסט ומסמכים), לשנות גודל תמונות ולדחוס אותן.
 אין צורך להעלות קבצים לשיחה, והמקור לעולם לא נמחק.
 
+## דמו
+[צפייה בסרטון הדמו (1:22 דקות)](DEMO.mp4): המרת תיקיית תמונות, דחיסה, כמה פעולות בבקשה אחת והגנה מפני דריסת קבצים.
+
 **דרישות:** Python 3.10 ומעלה.
 
 ## מבנה הפרויקט
 ```
-files/
+file-tools/
 ├── main.py                  שכבת הכלים: FastMCP, ה-description של כל כלי, קריאה לשירות
 ├── pyproject.toml           פרטי החבילה, תלויות והגדרות pytest
-├── requirements.txt
+├── requirements.txt         רשימת התלויות להתקנה
 ├── mcp.example.json         דוגמת חיבור ל-Host
 ├── .env.example             דוגמת הגדרות
-├── tests/                   בדיקות אוטומטיות
+├── .gitignore               קבצים שלא נכנסים ל-git
 ├── make_samples.py          יוצר קבצי דוגמה
+├── DEMO.mp4                 סרטון הדמו
+├── tests/
+│   ├── conftest.py          מערכת קבצים מדומה לבדיקות
+│   └── test_file_tools.py   חמש בדיקות, אחת לכל תרחיש מרכזי
 └── file_tools/              כל הלוגיקה, בלי תלות ב-MCP
     ├── config.py            ROOT, timeout, מגבלות, לוגים
     ├── deps.py              ספריות אופציונליות (Pillow, PyYAML, ...)
@@ -37,6 +44,12 @@ files/
 
 **חשוב:** התיקייה `file_tools` חייבת להימצא ליד `main.py`.
 
+### קבצים מקומיים
+אלה נוצרים במחשב ולא נכנסים ל-git:
+- `venv/`: הסביבה שממנה השרת רץ. אם נמחקה, יוצרים אותה מחדש לפי הוראות ההתקנה.
+- `.env`: ההגדרות האישיות.
+- `__pycache__/`, `.pytest_cache/`: קבצים זמניים. אפשר למחוק, הם נוצרים מחדש.
+
 ### איך מוסיפים פורמט חדש
 1. בקובץ המתאים ב-`converters/` כותבים פונקציה `(src, dst, opts) -> None` ומוסיפים לה `@register("מקור", "יעד")`.
 2. זהו. הוא יופיע אוטומטית ב-`list_formats`, ב-`can_convert_to` ובהודעת `UNSUPPORTED_FORMAT`.
@@ -44,11 +57,15 @@ files/
 
 ## התקנה
 ```
+git clone https://github.com/chani3136971/file-tools.git
+cd file-tools
 python -m venv venv
 venv\Scripts\activate          (Windows)   |   source venv/bin/activate   (macOS/Linux)
 pip install -r requirements.txt
 python make_samples.py         (אופציונלי: יוצר קבצי דוגמה ב-~/mcp_files)
 ```
+`make_samples.py` כותב לתיקייה המותרת (`FILE_TOOLS_ROOT`), ודורס בה קבצים באותם שמות: `logo.png`, `students.csv`, `items.json`, `note.md`, `page.html`.
+
 אפשר גם להתקין כחבילה: `pip install .` (ואז הפקודה `file-tools` מפעילה את השרת).
 
 ### הגדרות
