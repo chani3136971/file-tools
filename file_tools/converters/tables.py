@@ -7,17 +7,18 @@ import csv
 import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import Any
 
 from ..deps import yaml
-from ..errors import ToolError
+from ..errors import ErrorCode, ToolError
 from ..registry import CONVERTERS, Converter
 
 TABLE_FORMATS = ["csv", "tsv", "json", "xml"] + (["yaml"] if yaml else [])
 
 
-def ensure_rows(data) -> list[dict]:
+def ensure_rows(data: Any) -> list[dict]:
     if not isinstance(data, list) or not all(isinstance(r, dict) for r in data):
-        raise ToolError("BAD_DATA_SHAPE", 'Data must be a list of objects, e.g. [{"a": 1}, {"a": 2}]')
+        raise ToolError(ErrorCode.BAD_DATA_SHAPE, 'Data must be a list of objects, e.g. [{"a": 1}, {"a": 2}]')
     return data
 
 
@@ -26,11 +27,11 @@ def read_xml(path: Path) -> list[dict]:
     # ספריית XML של פייתון פגיעה להתקפות "entity expansion", ולכן דוחים DOCTYPE/ENTITY
     upper = raw.upper()
     if b"<!DOCTYPE" in upper or b"<!ENTITY" in upper:
-        raise ToolError("UNSAFE_XML", "XML with DOCTYPE or ENTITY declarations is not supported")
+        raise ToolError(ErrorCode.UNSAFE_XML, "XML with DOCTYPE or ENTITY declarations is not supported")
     try:
         root = ET.fromstring(raw)
     except ET.ParseError as e:
-        raise ToolError("BAD_XML", f"Invalid XML: {e}")
+        raise ToolError(ErrorCode.BAD_XML, f"Invalid XML: {e}")
     rows = []
     for row_el in root:
         # תומך בפורמט שלנו (<field name="..">) וגם ב-<שם>ערך</שם> פשוט
@@ -60,10 +61,13 @@ def read_table(src: Path, fmt: str, opts: dict) -> list[dict]:
             return ensure_rows(json.load(f))
     if fmt == "yaml":
         with open(src, encoding=enc) as f:
-            return ensure_rows(yaml.safe_load(f))
+            try:
+                return ensure_rows(yaml.safe_load(f))
+            except yaml.YAMLError as e:
+                raise ToolError(ErrorCode.INVALID_DATA, f"Invalid YAML: {e}")
     if fmt == "xml":
         return read_xml(src)
-    raise ToolError("UNSUPPORTED_FORMAT", f"Cannot read '{fmt}'")
+    raise ToolError(ErrorCode.UNSUPPORTED_FORMAT, f"Cannot read '{fmt}'")
 
 
 def write_table(rows: list[dict], dst: Path, fmt: str, opts: dict) -> None:

@@ -5,25 +5,28 @@
 """
 import fnmatch
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from pydantic import ValidationError
 
 from . import converters  # noqa: F401  (הייבוא רושם את כל הממירים)
 from .config import (
-    MAX_BATCH_ITEMS, MAX_IMAGE_PIXELS, MAX_INPUT_BYTES, MAX_LIST_ITEMS, MAX_REPORT_ITEMS, ROOT, log,
+    MAX_IMAGE_PIXELS, MAX_INPUT_BYTES, MAX_REPORT_ITEMS, ROOT, log,
 )
 from .converters.images import IMAGE_FORMATS, image_save_args, prepare_image
 from .deps import OPTIONAL_LIBS, Image
-from .errors import ToolError, fail, handle_error, ok
-from .models import CompressRequest, ConvertOptions, ConvertRequest, ResizeRequest, validation_failure
+from .errors import ErrorCode, ToolError, fail, handle_error, ok
+from .models import (
+    CompressRequest, ConvertFolderRequest, ConvertRequest, FileInfoRequest, ListRequest, ResizeRequest,
+    validation_failure,
+)
 from .registry import CONVERTERS, formats_from, normalize_format
 from .security import prepare_output, require_file, resolve_in_root, write_via_temp
 
 # ---------------------------------------------------------------------------
 # ליבת ההמרה (משותפת ל-convert_file ול-convert_folder)
 # ---------------------------------------------------------------------------
-def do_convert(src: Path, target_format: str, dst: Optional[Path], opts: dict, overwrite: bool) -> dict:
+def do_convert(src: Path, target_format: str, dst: Optional[Path], opts: dict[str, Any], overwrite: bool) -> dict[str, Any]:
     src_fmt = normalize_format(src.suffix)
     converter = CONVERTERS.get((src_fmt, target_format))  # חיפוש אחד במילון במקום שרשרת if/elif
     if converter is None:
@@ -32,7 +35,7 @@ def do_convert(src: Path, target_format: str, dst: Optional[Path], opts: dict, o
             f"{src_fmt} can be converted to: {', '.join(options)}"
             if options else f"No conversions available for '{src_fmt or 'files without extension'}'. Use list_formats."
         )
-        return fail("UNSUPPORTED_FORMAT", hint)
+        return fail(ErrorCode.UNSUPPORTED_FORMAT, hint)
 
     dst = dst or src.with_suffix("." + target_format)
     prepare_output(dst, target_format, overwrite, src)
@@ -44,24 +47,26 @@ def do_convert(src: Path, target_format: str, dst: Optional[Path], opts: dict, o
 # ---------------------------------------------------------------------------
 # הכלים
 # ---------------------------------------------------------------------------
-def list_files(directory: str = ".", pattern: str = "*", limit: int = 50) -> dict:
+def list_files(directory: str = ".", pattern: str = "*", limit: int = 50) -> dict[str, Any]:
     try:
-        if not 1 <= limit <= MAX_LIST_ITEMS:
-            return fail("INVALID_INPUT", f"limit must be between 1 and {MAX_LIST_ITEMS}")
-        folder = resolve_in_root(directory)
+        try:
+            req = ListRequest(directory=directory, pattern=pattern, limit=limit)
+        except ValidationError as e:
+            return validation_failure(e)
+        folder = resolve_in_root(req.directory)
         if not folder.is_dir():
-            return fail("DIR_NOT_FOUND", f"No such directory under {ROOT}: {directory}")
+            return fail(ErrorCode.DIR_NOT_FOUND, f"No such directory under {ROOT}: {directory}")
 
         # fnmatch על שם הקובץ בלבד, ולא glob על נתיב, כדי שלא יהיה אפשר לברוח עם ../
         matches = sorted(
             p for p in folder.iterdir()
-            if p.is_file() and fnmatch.fnmatch(p.name, pattern) and not p.name.endswith(".part")
+            if p.is_file() and fnmatch.fnmatch(p.name, req.pattern) and not p.name.endswith(".part")
         )
-        shown = matches[:limit]  # הגבלת גודל התשובה: לא מציפים את ההקשר של המודל
+        shown = matches[:req.limit]  # הגבלת גודל התשובה: לא מציפים את ההקשר של המודל
         return ok(
             directory=str(folder),
             count=len(shown),
-            truncated=len(matches) > limit,
+            truncated=len(matches) > req.limit,
             files=[
                 {"name": p.name, "size_bytes": p.stat().st_size, "format": normalize_format(p.suffix)}
                 for p in shown
@@ -71,13 +76,17 @@ def list_files(directory: str = ".", pattern: str = "*", limit: int = 50) -> dic
         return handle_error("list_files", e)
 
 
-def get_file_info(path: str) -> dict:
+def get_file_info(path: str) -> dict[str, Any]:
     try:
-        p = resolve_in_root(path)
+        try:
+            req = FileInfoRequest(path=path)
+        except ValidationError as e:
+            return validation_failure(e)
+        p = resolve_in_root(req.path)
         if not p.is_file():
-            return fail("FILE_NOT_FOUND", f"No such file under {ROOT}: {path}")
+            return fail(ErrorCode.FILE_NOT_FOUND, f"No such file under {ROOT}: {path}")
         fmt = normalize_format(p.suffix)
-        info = {
+        info: dict[str, Any] = {
             "path": str(p),
             "size_bytes": p.stat().st_size,
             "format": fmt,
@@ -87,8 +96,8 @@ def get_file_info(path: str) -> dict:
             try:
                 with Image.open(p) as img:  # קורא רק את הכותרת, לא את כל התמונה
                     info["width"], info["height"] = img.size
-            except Exception:
-                pass  # תמונה פגומה: עדיין מחזירים את שאר המידע
+            except Exception as e:  # תמונה פגומה: עדיין מחזירים את שאר המידע
+                log.warning("could not read image size of %s: %s", p.name, e)
         return ok(**info)
     except Exception as e:
         return handle_error("get_file_info", e)
@@ -102,7 +111,7 @@ def convert_file(
     quality: int = 90,
     delimiter: str = ",",
     encoding: str = "utf-8-sig",
-) -> dict:
+) -> dict[str, Any]:
     try:
         try:
             req = ConvertRequest(
@@ -128,43 +137,44 @@ def convert_folder(
     quality: int = 90,
     encoding: str = "utf-8-sig",
     limit: int = 50,
-) -> dict:
+) -> dict[str, Any]:
     try:
-        src_fmt = normalize_format(source_format)
-        dst_fmt = normalize_format(target_format)
-        if not 1 <= limit <= MAX_BATCH_ITEMS:
-            return fail("INVALID_INPUT", f"limit must be between 1 and {MAX_BATCH_ITEMS}")
         try:
-            opts = ConvertOptions(quality=quality, encoding=encoding).model_dump()
+            req = ConvertFolderRequest(
+                source_format=source_format, target_format=target_format, directory=directory,
+                overwrite=overwrite, quality=quality, encoding=encoding, limit=limit,
+            )
         except ValidationError as e:
             return validation_failure(e)
+        src_fmt, dst_fmt = req.source_format, req.target_format
+        opts = {"quality": req.quality, "encoding": req.encoding, "delimiter": ","}
         if (src_fmt, dst_fmt) not in CONVERTERS:
             options = formats_from(src_fmt)
             hint = (
                 f"{src_fmt} can be converted to: {', '.join(options)}"
                 if options else f"No conversions from '{src_fmt}'. Use list_formats."
             )
-            return fail("UNSUPPORTED_FORMAT", hint)
+            return fail(ErrorCode.UNSUPPORTED_FORMAT, hint)
 
-        folder = resolve_in_root(directory)
+        folder = resolve_in_root(req.directory)
         if not folder.is_dir():
-            return fail("DIR_NOT_FOUND", f"No such directory under {ROOT}: {directory}")
+            return fail(ErrorCode.DIR_NOT_FOUND, f"No such directory under {ROOT}: {directory}")
 
         files = sorted(p for p in folder.iterdir() if p.is_file() and normalize_format(p.suffix) == src_fmt)
-        batch = files[:limit]
+        batch = files[:req.limit]
         converted = 0
         skipped: list[dict] = []
         failed: list[dict] = []
         for p in batch:
             try:
                 if p.stat().st_size > MAX_INPUT_BYTES:
-                    raise ToolError("FILE_TOO_LARGE", "too large")
-                result = do_convert(p, dst_fmt, None, opts, overwrite)
+                    raise ToolError(ErrorCode.FILE_TOO_LARGE, "too large")
+                result = do_convert(p, dst_fmt, None, opts, req.overwrite)
             except Exception as e:
                 result = handle_error("convert_folder", e)
             if result["ok"]:
                 converted += 1
-            elif result["code"] == "FILE_EXISTS":
+            elif result["code"] == ErrorCode.FILE_EXISTS:
                 skipped.append({"name": p.name, "reason": "output exists"})
             else:
                 failed.append({"name": p.name, "code": result["code"]})
@@ -177,7 +187,8 @@ def convert_folder(
             skipped_count=len(skipped),
             failed=failed[:MAX_REPORT_ITEMS],
             failed_count=len(failed),
-            truncated=len(files) > limit,
+            truncated=len(files) > req.limit,
+            report_truncated=max(len(skipped), len(failed)) > MAX_REPORT_ITEMS,
         )
     except Exception as e:
         return handle_error("convert_folder", e)
@@ -190,10 +201,10 @@ def resize_image(
     output_path: Optional[str] = None,
     overwrite: bool = False,
     quality: int = 90,
-) -> dict:
+) -> dict[str, Any]:
     try:
         if Image is None:
-            return fail("MISSING_DEPENDENCY", "Image tools need Pillow: pip install Pillow")
+            return fail(ErrorCode.MISSING_DEPENDENCY, "Image tools need Pillow: pip install Pillow")
         try:
             req = ResizeRequest(
                 source_path=source_path, width=width, height=height,
@@ -201,13 +212,11 @@ def resize_image(
             )
         except ValidationError as e:
             return validation_failure(e)
-        if req.width is None and req.height is None:
-            return fail("INVALID_INPUT", "Give width, height, or both")
 
         src = require_file(req.source_path)
         src_fmt = normalize_format(src.suffix)
         if src_fmt not in IMAGE_FORMATS:
-            return fail("UNSUPPORTED_FORMAT", f"Not an image format. Supported: {', '.join(IMAGE_FORMATS)}")
+            return fail(ErrorCode.UNSUPPORTED_FORMAT, f"Not an image format. Supported: {', '.join(IMAGE_FORMATS)}")
 
         with Image.open(src) as img:
             img.load()
@@ -221,7 +230,7 @@ def resize_image(
             scale = min(scales)
             nw, nh = max(1, round(ow * scale)), max(1, round(oh * scale))
             if nw * nh > MAX_IMAGE_PIXELS:
-                return fail("IMAGE_TOO_LARGE", f"Result would exceed {MAX_IMAGE_PIXELS:,} pixels")
+                return fail(ErrorCode.IMAGE_TOO_LARGE, f"Result would exceed {MAX_IMAGE_PIXELS:,} pixels")
 
             dst = (
                 resolve_in_root(req.output_path) if req.output_path
@@ -229,7 +238,7 @@ def resize_image(
             )
             out_fmt = normalize_format(dst.suffix)
             if out_fmt not in IMAGE_FORMATS:
-                return fail("UNSUPPORTED_FORMAT", f"Output must be an image. Supported: {', '.join(IMAGE_FORMATS)}")
+                return fail(ErrorCode.UNSUPPORTED_FORMAT, f"Output must be an image. Supported: {', '.join(IMAGE_FORMATS)}")
             prepare_output(dst, None, req.overwrite, src)
 
             resized = img.resize((nw, nh), Image.LANCZOS)
@@ -252,10 +261,10 @@ def compress_image(
     quality: int = 70,
     output_path: Optional[str] = None,
     overwrite: bool = False,
-) -> dict:
+) -> dict[str, Any]:
     try:
         if Image is None:
-            return fail("MISSING_DEPENDENCY", "Image tools need Pillow: pip install Pillow")
+            return fail(ErrorCode.MISSING_DEPENDENCY, "Image tools need Pillow: pip install Pillow")
         try:
             req = CompressRequest(source_path=source_path, quality=quality, output_path=output_path, overwrite=overwrite)
         except ValidationError as e:
@@ -264,7 +273,7 @@ def compress_image(
         src = require_file(req.source_path)
         fmt = normalize_format(src.suffix)
         if fmt not in ("jpg", "webp", "png"):
-            return fail("UNSUPPORTED_FORMAT", "Compression supports jpg, webp and png. Use convert_file to change format first")
+            return fail(ErrorCode.UNSUPPORTED_FORMAT, "Compression supports jpg, webp and png. Use convert_file to change format first")
 
         dst = (
             resolve_in_root(req.output_path) if req.output_path
@@ -287,7 +296,7 @@ def compress_image(
         return handle_error("compress_image", e)
 
 
-def list_formats() -> dict:
+def list_formats() -> dict[str, Any]:
     grouped: dict[str, list[str]] = {}
     for (s, d) in sorted(CONVERTERS):
         grouped.setdefault(s, []).append(d)

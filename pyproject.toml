@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "file-tools-mcp"
+version = "2.1.0"
+description = "MCP server that converts, resizes and compresses local files inside one allowed folder"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "mcp[cli]<2",
+    "anyio",
+    "pydantic>=2",
+    "python-dotenv",
+    "Pillow",
+    "PyYAML",
+    "python-docx",
+    "pypdf",
+    "markdown",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "pyfakefs"]
+
+[project.scripts]
+file-tools = "main:main"
+
+[tool.setuptools]
+py-modules = ["main"]
+packages = ["file_tools", "file_tools.converters"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

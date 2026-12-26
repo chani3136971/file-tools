@@ -6,13 +6,16 @@
 הרצה:  python main.py   (stdio, בדרך כלל ה-Host מריץ אותו בשבילנו)
 בדיקה: mcp dev main.py
 """
-from typing import Optional
+from functools import partial
+from typing import Any, Callable, Optional
 
+from anyio import to_thread
 from mcp.server.fastmcp import FastMCP
 
 from file_tools import services as svc
 from file_tools.config import MAX_BATCH_ITEMS, MAX_LIST_ITEMS, ROOT, log
 from file_tools.registry import CONVERTERS
+from file_tools.runner import run_isolated
 
 mcp = FastMCP(
     "file-tools",
@@ -20,9 +23,16 @@ mcp = FastMCP(
         "This server works on files that already exist on the user's own computer, "
         "inside one allowed folder. When the user names a file (e.g. 'logo.png') or asks to "
         "convert, resize, compress, list or inspect files, use these tools. "
-        "Do not ask the user to upload the file."
+        "Do not ask the user to upload the file. "
+        "Every tool returns {ok: true, ...} on success, or {ok: false, code, message, hint} on failure: "
+        "follow the hint to recover."
     ),
 )
+
+
+async def _in_thread(func: Callable[..., dict[str, Any]], *args: Any) -> dict[str, Any]:
+    """מריץ פונקציה חוסמת ב-thread, כדי שהשרת ימשיך לענות לבקשות אחרות בזמן ההמתנה."""
+    return await to_thread.run_sync(partial(func, *args))
 
 
 # הדקורטור @mcp.tool הופך פונקציה רגילה לכלי:
@@ -38,8 +48,8 @@ mcp = FastMCP(
         "Errors: OUTSIDE_ROOT, DIR_NOT_FOUND, INVALID_INPUT."
     )
 )
-def list_files(directory: str = ".", pattern: str = "*", limit: int = 50) -> dict:
-    return svc.list_files(directory, pattern, limit)
+async def list_files(directory: str = ".", pattern: str = "*", limit: int = 50) -> dict[str, Any]:
+    return await _in_thread(svc.list_files, directory, pattern, limit)
 
 
 @mcp.tool(
@@ -49,11 +59,11 @@ def list_files(directory: str = ".", pattern: str = "*", limit: int = 50) -> dic
         "Use when: the user asks about a named file, or you need to know whether it can be converted and to what. "
         "Params: path (relative to root or absolute inside root). "
         "Returns: {ok, path, size_bytes, format, can_convert_to: [formats], width?, height?}. "
-        "Errors: OUTSIDE_ROOT, FILE_NOT_FOUND."
+        "Errors: OUTSIDE_ROOT, FILE_NOT_FOUND, INVALID_INPUT."
     )
 )
-def get_file_info(path: str) -> dict:
-    return svc.get_file_info(path)
+async def get_file_info(path: str) -> dict[str, Any]:
+    return await _in_thread(svc.get_file_info, path)
 
 
 @mcp.tool(
@@ -70,10 +80,10 @@ def get_file_info(path: str) -> dict:
         "encoding (input text/CSV/JSON, default 'utf-8-sig', use 'cp1255' for old Hebrew files). "
         "Returns: {ok, output_path, size_bytes, source_format, target_format}. Never returns file contents. "
         "Errors: OUTSIDE_ROOT, FILE_NOT_FOUND, FILE_TOO_LARGE, UNSUPPORTED_FORMAT, FILE_EXISTS, DIR_NOT_FOUND, "
-        "BAD_DATA_SHAPE, BAD_ENCODING, NO_TEXT, INVALID_INPUT."
+        "BAD_DATA_SHAPE, INVALID_DATA, BAD_ENCODING, CORRUPT_FILE, NO_TEXT, TIMEOUT, INVALID_INPUT."
     )
 )
-def convert_file(
+async def convert_file(
     source_path: str,
     target_format: str,
     output_path: Optional[str] = None,
@@ -81,8 +91,16 @@ def convert_file(
     quality: int = 90,
     delimiter: str = ",",
     encoding: str = "utf-8-sig",
-) -> dict:
-    return svc.convert_file(source_path, target_format, output_path, overwrite, quality, delimiter, encoding)
+) -> dict[str, Any]:
+    return await _in_thread(run_isolated, "convert_file", {
+        "source_path": source_path,
+        "target_format": target_format,
+        "output_path": output_path,
+        "overwrite": overwrite,
+        "quality": quality,
+        "delimiter": delimiter,
+        "encoding": encoding,
+    })
 
 
 @mcp.tool(
@@ -94,12 +112,12 @@ def convert_file(
         "overwrite (default false: existing outputs are skipped and reported); quality (1-100); "
         "encoding (for text/CSV inputs); "
         f"limit (1-{MAX_BATCH_ITEMS}, default 50 files per call). "
-        "Returns a summary: {ok, directory, matched, processed, converted, skipped: [{name, reason}], "
-        "failed: [{name, code}], truncated}. Lists are capped; file contents are never returned. "
-        "Errors: OUTSIDE_ROOT, DIR_NOT_FOUND, UNSUPPORTED_FORMAT, INVALID_INPUT."
+        "Returns a summary: {ok, directory, matched, processed, converted, skipped: [{name, reason}], skipped_count, "
+        "failed: [{name, code}], failed_count, truncated, report_truncated}. Lists are capped; file contents are never returned. "
+        "Errors: OUTSIDE_ROOT, DIR_NOT_FOUND, UNSUPPORTED_FORMAT, TIMEOUT, INVALID_INPUT."
     )
 )
-def convert_folder(
+async def convert_folder(
     source_format: str,
     target_format: str,
     directory: str = ".",
@@ -107,8 +125,16 @@ def convert_folder(
     quality: int = 90,
     encoding: str = "utf-8-sig",
     limit: int = 50,
-) -> dict:
-    return svc.convert_folder(source_format, target_format, directory, overwrite, quality, encoding, limit)
+) -> dict[str, Any]:
+    return await _in_thread(run_isolated, "convert_folder", {
+        "source_format": source_format,
+        "target_format": target_format,
+        "directory": directory,
+        "overwrite": overwrite,
+        "quality": quality,
+        "encoding": encoding,
+        "limit": limit,
+    })
 
 
 @mcp.tool(
@@ -120,18 +146,25 @@ def convert_folder(
         "output image format); overwrite (default false); quality (1-100, jpg/webp). "
         "Returns: {ok, output_path, size_bytes, original: {width, height}, new: {width, height}}. "
         "Errors: OUTSIDE_ROOT, FILE_NOT_FOUND, UNSUPPORTED_FORMAT, FILE_EXISTS, IMAGE_TOO_LARGE, "
-        "MISSING_DEPENDENCY, INVALID_INPUT."
+        "MISSING_DEPENDENCY, TIMEOUT, INVALID_INPUT."
     )
 )
-def resize_image(
+async def resize_image(
     source_path: str,
     width: Optional[int] = None,
     height: Optional[int] = None,
     output_path: Optional[str] = None,
     overwrite: bool = False,
     quality: int = 90,
-) -> dict:
-    return svc.resize_image(source_path, width, height, output_path, overwrite, quality)
+) -> dict[str, Any]:
+    return await _in_thread(run_isolated, "resize_image", {
+        "source_path": source_path,
+        "width": width,
+        "height": height,
+        "output_path": output_path,
+        "overwrite": overwrite,
+        "quality": quality,
+    })
 
 
 @mcp.tool(
@@ -141,16 +174,21 @@ def resize_image(
         "Params: source_path; quality (1-100, default 70; affects jpg/webp only, png is optimized losslessly); "
         "output_path (optional, default 'name_compressed.ext'); overwrite (default false). "
         "Returns: {ok, output_path, original_bytes, new_bytes, saved_percent}. "
-        "Errors: OUTSIDE_ROOT, FILE_NOT_FOUND, UNSUPPORTED_FORMAT, FILE_EXISTS, MISSING_DEPENDENCY, INVALID_INPUT."
+        "Errors: OUTSIDE_ROOT, FILE_NOT_FOUND, UNSUPPORTED_FORMAT, FILE_EXISTS, MISSING_DEPENDENCY, TIMEOUT, INVALID_INPUT."
     )
 )
-def compress_image(
+async def compress_image(
     source_path: str,
     quality: int = 70,
     output_path: Optional[str] = None,
     overwrite: bool = False,
-) -> dict:
-    return svc.compress_image(source_path, quality, output_path, overwrite)
+) -> dict[str, Any]:
+    return await _in_thread(run_isolated, "compress_image", {
+        "source_path": source_path,
+        "quality": quality,
+        "output_path": output_path,
+        "overwrite": overwrite,
+    })
 
 
 @mcp.tool(
@@ -160,10 +198,15 @@ def compress_image(
         "No params. Returns: {ok, conversions: {source_format: [target_formats]}, missing_optional: {feature: install_command}}."
     )
 )
-def list_formats() -> dict:
-    return svc.list_formats()
+async def list_formats() -> dict[str, Any]:
+    return await _in_thread(svc.list_formats)
+
+
+def main() -> None:
+    ROOT.mkdir(parents=True, exist_ok=True)
+    log.info("file-tools starting, root=%s, conversions=%d", ROOT, len(CONVERTERS))
+    mcp.run()  # stdio כברירת מחדל
 
 
 if __name__ == "__main__":
-    log.info("file-tools starting, root=%s, conversions=%d", ROOT, len(CONVERTERS))
-    mcp.run()  # stdio כברירת מחדל
+    main()

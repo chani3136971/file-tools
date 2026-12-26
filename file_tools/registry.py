@@ -9,10 +9,10 @@ from typing import Callable
 
 Converter = Callable[[Path, Path, dict], None]
 CONVERTERS: dict[tuple[str, str], Converter] = {}
-ALIASES = {"jpeg": "jpg", "tif": "tiff", "htm": "html", "yml": "yaml", "markdown": "md", "text": "txt"}
+ALIASES: dict[str, str] = {"jpeg": "jpg", "tif": "tiff", "htm": "html", "yml": "yaml", "markdown": "md", "text": "txt"}
 
 
-def register(src: str, dst: str):
+def register(src: str, dst: str) -> Callable[[Converter], Converter]:
     def decorator(func: Converter) -> Converter:
         CONVERTERS[(src, dst)] = func
         return func

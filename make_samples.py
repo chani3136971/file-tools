@@ -1,12 +1,11 @@
 """יוצר קבצי דוגמה בתיקיית השורש, כדי שיהיה מה להמיר בהדגמה."""
 import csv
 import json
-import os
-from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-root = Path(os.environ.get("FILE_TOOLS_ROOT", Path.home() / "mcp_files")).expanduser()
+from file_tools.config import ROOT as root
+
 root.mkdir(parents=True, exist_ok=True)
 
 # תמונת PNG עם שקיפות (בודקת את הטיפול ברקע בהמרה ל-JPG)

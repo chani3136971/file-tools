@@ -1,4 +1,7 @@
 mcp[cli]<2
+anyio
+pydantic>=2
+python-dotenv
 Pillow
 PyYAML
 python-docx

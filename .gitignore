@@ -1,7 +1,26 @@
+# סביבות וקבצים שנוצרים
 venv/
+.venv/
 __pycache__/
 *.py[cod]
+.pytest_cache/
+.coverage
+build/
+dist/
+*.egg-info/
+
+# הגדרות מקומיות וסודות
+.env
+.env.*
+!.env.example
+mcp.json
+claude_desktop_config.json
+
+# IDE
 .idea/
+.vscode/
+
+# נתונים מקומיים
 *.log
 *.part
 mcp_files/

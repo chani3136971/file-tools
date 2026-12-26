@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from ..deps import docx, pypdf
-from ..errors import ToolError
+from ..errors import ErrorCode, ToolError
 from ..registry import register
 
 if docx:
@@ -11,7 +11,7 @@ if docx:
         try:
             document = docx.Document(str(src))
         except Exception:
-            raise ToolError("CORRUPT_FILE", "Could not open the file as a DOCX document")
+            raise ToolError(ErrorCode.CORRUPT_FILE, "Could not open the file as a DOCX document")
         lines = [p.text for p in document.paragraphs]
         # טבלאות מצורפות בסוף, כל שורה עם tab בין תאים (סדר ההופעה במסמך לא נשמר)
         for table in document.tables:
@@ -25,10 +25,10 @@ if pypdf:
         try:
             reader = pypdf.PdfReader(str(src))
         except Exception:
-            raise ToolError("CORRUPT_FILE", "Could not open the file as a PDF document")
+            raise ToolError(ErrorCode.CORRUPT_FILE, "Could not open the file as a PDF document")
         if reader.is_encrypted:
-            raise ToolError("ENCRYPTED_FILE", "The PDF is password protected")
+            raise ToolError(ErrorCode.ENCRYPTED_FILE, "The PDF is password protected")
         pages = [(page.extract_text() or "") for page in reader.pages]
         if not any(p.strip() for p in pages):
-            raise ToolError("NO_TEXT", "No extractable text (probably a scanned PDF). OCR is not supported")
+            raise ToolError(ErrorCode.NO_TEXT, "No extractable text (probably a scanned PDF). OCR is not supported")
         dst.write_text("\n\n".join(pages).strip() + "\n", encoding="utf-8")

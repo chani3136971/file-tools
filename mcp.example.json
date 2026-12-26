@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "file-tools": {
+      "command": "C:\\Users\\me\\file-tools\\venv\\Scripts\\python.exe",
+      "args": ["C:\\Users\\me\\file-tools\\main.py"],
+      "env": {
+        "FILE_TOOLS_ROOT": "C:\\Users\\me\\mcp_files",
+        "FILE_TOOLS_TIMEOUT": "120"
+      }
+    }
+  }
+}

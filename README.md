@@ -1,27 +1,40 @@
-# file-tools: שרת MCP להמרת קבצים (גרסה 2, מפוצלת)
+# file-tools: שרת MCP להמרת קבצים
+
+שרת MCP שנותן למודל לעבוד עם קבצים שכבר נמצאים במחשב, בתוך תיקייה מותרת אחת: להציג רשימת קבצים,
+להמיר בין פורמטים (תמונות, טבלאות, טקסט ומסמכים), לשנות גודל תמונות ולדחוס אותן.
+אין צורך להעלות קבצים לשיחה, והמקור לעולם לא נמחק.
+
+**דרישות:** Python 3.10 ומעלה.
 
 ## מבנה הפרויקט
 ```
 files/
 ├── main.py                  שכבת הכלים: FastMCP, ה-description של כל כלי, קריאה לשירות
+├── pyproject.toml           פרטי החבילה, תלויות והגדרות pytest
 ├── requirements.txt
+├── mcp.example.json         דוגמת חיבור ל-Host
+├── .env.example             דוגמת הגדרות
+├── tests/                   בדיקות אוטומטיות
 ├── make_samples.py          יוצר קבצי דוגמה
-├── backup/                  גרסאות קודמות (קובץ בודד)
 └── file_tools/              כל הלוגיקה, בלי תלות ב-MCP
-    ├── config.py            ROOT, מגבלות, לוגים
+    ├── config.py            ROOT, timeout, מגבלות, לוגים
     ├── deps.py              ספריות אופציונליות (Pillow, PyYAML, ...)
-    ├── errors.py            ok / fail / ToolError / handle_error
+    ├── errors.py            ErrorCode, ok / fail / ToolError / handle_error
     ├── registry.py          מילון CONVERTERS, register, normalize_format
     ├── security.py          resolve_in_root, write_via_temp, בדיקות פלט
     ├── models.py            מודלי Pydantic
     ├── services.py          הלוגיקה של כל כלי (list_files, convert_file, ...)
+    ├── runner.py            הרצת כלי כבד בתהליך נפרד עם timeout
+    ├── worker.py            תהליך הבן ש-runner מפעיל
     └── converters/
         ├── tables.py        CSV, TSV, JSON, XML, YAML
         ├── text.py          TXT, MD, HTML
         ├── documents.py     DOCX, PDF
         └── images.py        PNG, JPG, WEBP, BMP, GIF, TIFF, ICO
 ```
-**זרימה:** `main.py` (כלי) -> `services.py` (לוגיקה) -> `registry.CONVERTERS` -> פונקציית ההמרה ב-`converters/`.
+**זרימה:** `main.py` (כלי) -> `runner.py` -> תהליך `worker.py` -> `services.py` (לוגיקה) -> `registry.CONVERTERS` -> פונקציית ההמרה ב-`converters/`.
+הכלים המהירים (`list_files`, `get_file_info`, `list_formats`) קוראים ל-`services.py` ישירות.
+
 **חשוב:** התיקייה `file_tools` חייבת להימצא ליד `main.py`.
 
 ### איך מוסיפים פורמט חדש
@@ -36,20 +49,43 @@ venv\Scripts\activate          (Windows)   |   source venv/bin/activate   (macOS
 pip install -r requirements.txt
 python make_samples.py         (אופציונלי: יוצר קבצי דוגמה ב-~/mcp_files)
 ```
+אפשר גם להתקין כחבילה: `pip install .` (ואז הפקודה `file-tools` מפעילה את השרת).
+
+### הגדרות
+מוגדרות כמשתני סביבה, או בקובץ `.env` ליד `main.py` (מעתיקים את `.env.example`). `.env` לא נכנס ל-git.
+
+| משתנה | ברירת מחדל | תפקיד |
+|---|---|---|
+| `FILE_TOOLS_ROOT` | `~/mcp_files` | התיקייה היחידה שהשרת רשאי לגשת אליה |
+| `FILE_TOOLS_TIMEOUT` | `120` | זמן מרבי בשניות לקריאה אחת של המרה, שינוי גודל או דחיסה |
+
 `requirements.txt` מצמיד ל-`mcp` גרסה 1.x (`mcp[cli]<2`), כי הקוד משתמש ב-`FastMCP`.
-כל הספריות מלבד `mcp` אופציונליות: אם ספרייה חסרה, רק הפורמטים שתלויים בה מושבתים
+ספריות הפורמטים (Pillow, PyYAML, python-docx, pypdf, markdown) אופציונליות: אם אחת מהן חסרה, רק הפורמטים שתלויים בה מושבתים
 (הכלי `list_formats` מציג מה חסר).
 
 ## כלים
-| כלי | תפקיד |
-|---|---|
-| `list_files` | רשימת קבצים בתיקייה (עד 100) |
-| `get_file_info` | גודל, פורמט, מידות תמונה, ולאילו פורמטים אפשר להמיר |
-| `convert_file` | המרת קובץ אחד לקובץ חדש |
-| `convert_folder` | המרה של כל הקבצים מפורמט מסוים בתיקייה (עד 100 בקריאה) |
-| `resize_image` | שינוי גודל תמונה תוך שמירה על יחס |
-| `compress_image` | הקטנת משקל תמונה (jpg, webp, png) |
-| `list_formats` | כל ההמרות הנתמכות והספריות החסרות |
+נתיבים הם יחסיים ל-`FILE_TOOLS_ROOT`. פרמטר עם `=` הוא אופציונלי, וזה ערך ברירת המחדל שלו.
+
+| כלי | תפקיד | פרמטרים | בקשה לדוגמה |
+|---|---|---|---|
+| `list_files` | רשימת קבצים בתיקייה | `directory="."`, `pattern="*"`, `limit=50` (עד 100) | "אילו קובצי png יש לי?" |
+| `get_file_info` | גודל, פורמט, מידות תמונה ולאילו פורמטים אפשר להמיר | `path` | "מה הגודל של logo.png?" |
+| `convert_file` | המרת קובץ אחד לקובץ חדש | `source_path`, `target_format`, `output_path=None`, `overwrite=false`, `quality=90`, `delimiter=","`, `encoding="utf-8-sig"` | "תמיר את students.csv ל-json" |
+| `convert_folder` | המרת כל הקבצים מפורמט מסוים בתיקייה | `source_format`, `target_format`, `directory="."`, `overwrite=false`, `quality=90`, `encoding="utf-8-sig"`, `limit=50` (עד 100) | "תמיר את כל ה-png ל-jpg" |
+| `resize_image` | שינוי גודל תמונה תוך שמירה על יחס | `source_path`, `width` ו/או `height`, `output_path=None`, `overwrite=false`, `quality=90` | "תקטין את logo.png לרוחב 100" |
+| `compress_image` | הקטנת משקל תמונה (jpg, webp, png) | `source_path`, `quality=70`, `output_path=None`, `overwrite=false` | "תדחוס את photo.jpg" |
+| `list_formats` | כל ההמרות הנתמכות והספריות החסרות | אין | "לאילו פורמטים אפשר להמיר?" |
+
+### מבנה התשובות
+הצלחה: `ok` ולצידו שדות הכלי.
+```json
+{"ok": true, "output_path": "...", "size_bytes": 120, "source_format": "csv", "target_format": "json"}
+```
+כישלון: תמיד אותם ארבעה שדות. כל הקודים מוגדרים ב-`ErrorCode` שבקובץ `errors.py`.
+```json
+{"ok": false, "code": "FILE_EXISTS", "message": "The output file already exists", "hint": "students.json already exists. Pass overwrite=true or choose another output_path"}
+```
+רשימות שנחתכו מסומנות ב-`truncated` (לא כל הקבצים נכללו) או ב-`report_truncated` (הדוח קוצר).
 
 ## פורמטים
 | קטגוריה | פורמטים | ספרייה |
@@ -65,20 +101,27 @@ python make_samples.py         (אופציונלי: יוצר קבצי דוגמה
 - בחילוץ טקסט עברי מ-PDF ייתכן סדר אותיות הפוך, בהתאם לאופן שבו ה-PDF נוצר.
 - קובץ CSV בעברית מ-Excel ישן (Windows-1255): להוסיף `encoding='cp1255'`.
 
+## בדיקות
+```
+pip install -e ".[dev]"
+pytest
+```
+הבדיקות רצות על מערכת קבצים מדומה בזיכרון, בלי קבצים אמיתיים, בלי רשת ובלי הגדרה מוקדמת.
+
 ## בדיקה עם MCP Inspector
 ```
 mcp dev main.py
 ```
 
 ## חיבור ל-Claude Desktop
-עורכים את `claude_desktop_config.json` (Settings > Extensions > Edit config):
+עורכים את `claude_desktop_config.json` (Settings > Extensions > Edit config) לפי הדוגמה שב-`mcp.example.json`, ומחליפים את הנתיבים:
 ```json
 {
   "mcpServers": {
     "file-tools": {
       "command": "C:\\Users\\me\\file-tools\\venv\\Scripts\\python.exe",
       "args": ["C:\\Users\\me\\file-tools\\main.py"],
-      "env": { "FILE_TOOLS_ROOT": "C:\\Users\\me\\mcp_files" }
+      "env": { "FILE_TOOLS_ROOT": "C:\\Users\\me\\mcp_files", "FILE_TOOLS_TIMEOUT": "120" }
     }
   }
 }
@@ -88,7 +131,10 @@ mcp dev main.py
 
 ## אבטחה
 - כל נתיב נבדק מול `FILE_TOOLS_ROOT` (`resolve()` + `is_relative_to`), גם נתיבי פלט ותיקיות.
-- אין `shell=True`, אין מחיקה, אין דריסה בלי `overwrite=true`.
+- הפקודה היחידה שהשרת מריץ היא תהליך ה-worker שלו: רשימת ארגומנטים קבועה עם `shell=False`. קלט המשתמש עובר ב-stdin בלבד.
+- פעולה שחורגת מ-`FILE_TOOLS_TIMEOUT` נעצרת, הקובץ החלקי נמחק ומוחזרת שגיאת `TIMEOUT`.
+- קלט נבדק עם Pydantic לפני העבודה: ערכים ריקים, תווי בקרה, טווחים וקידוד.
+- אין מחיקה, אין דריסה בלי `overwrite=true`.
 - כתיבה דרך קובץ זמני (`.part`): המרה שנכשלה לא משאירה קובץ חצי-כתוב ולא הורסת קובץ קיים.
 - קובץ קלט מעל 50MB נדחה. תמונת פלט מעל 100 מיליון פיקסלים נדחית.
 - XML עם `DOCTYPE`/`ENTITY` נדחה (הגנה מפני entity expansion).

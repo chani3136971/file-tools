@@ -1,5 +1,6 @@
 """תמונות: PNG, JPG, WEBP, BMP, GIF, TIFF, ICO (כל זוג)."""
 from pathlib import Path
+from typing import Any
 
 from ..config import log
 from ..deps import Image
@@ -9,7 +10,7 @@ IMAGE_FORMATS = {"png": "PNG", "jpg": "JPEG", "webp": "WEBP", "bmp": "BMP", "gif
 NO_ALPHA = {"jpg", "bmp"}  # פורמטים בלי שקיפות
 
 
-def prepare_image(img, fmt: str):
+def prepare_image(img: Any, fmt: str) -> Any:
     """מכין תמונה לשמירה בפורמט היעד (שקיפות, CMYK, גודל לאייקון)."""
     if img.mode == "CMYK":
         img = img.convert("RGB")
@@ -28,7 +29,7 @@ def prepare_image(img, fmt: str):
     return img
 
 
-def image_save_args(fmt: str, quality: int) -> dict:
+def image_save_args(fmt: str, quality: int) -> dict[str, int]:
     return {"quality": quality} if fmt in ("jpg", "webp") else {}
 
 
